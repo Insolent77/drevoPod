@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>drevoPod · тест Neon</title><style>
+:root{color-scheme:light;--green:#204d3c;--bg:#f4f3ec;--ink:#20352c}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}main{max-width:760px;margin:48px auto;padding:18px}h1{font-size:clamp(28px,6vw,48px);margin:0 0 6px;letter-spacing:-.04em}p{margin:0 0 16px}.card{background:white;border-radius:20px;box-shadow:0 10px 40px #193a2514;overflow:hidden}.art{width:100%;height:auto;display:block}.body{padding:24px}.badge{display:inline-block;background:#e8f1e7;color:#235d42;padding:5px 12px;border-radius:20px;font-size:13px;font-weight:600}.status{border:1px solid #d5dfd4;background:#f8faf6;padding:12px;border-radius:10px;margin:12px 0}.notice{font-size:13px;color:#51655b}button,textarea,input{font:inherit;border:1px solid #bdc9bf;border-radius:8px}button{background:var(--green);color:white;padding:10px 18px;font-weight:600;cursor:pointer}button:disabled,textarea:disabled{opacity:.55;cursor:not-allowed}input{padding:10px;width:100%;margin-bottom:8px}textarea{width:100%;padding:12px;resize:vertical;min-height:84px}section{margin-top:24px}#comments li{margin:8px 0;overflow-wrap:anywhere}label{display:block;font-weight:600;margin:0 0 8px}footer{margin-top:14px;font-size:13px;color:#51655b}
+</style></head><body><main><span class="badge">Тестовый проект</span><h1>drevoPod</h1><p>Проверка GitHub Pages + Neon PostgreSQL</p><article class="card">
+<svg class="art" viewBox="0 0 800 360" role="img" aria-label="Графическая иллюстрация леса" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#e0e9d8"/><stop offset="1" stop-color="#f8e9ba"/></linearGradient></defs><rect width="800" height="360" fill="url(#sky)"/><circle cx="640" cy="96" r="52" fill="#f3c574"/><path d="M0 245L145 112 310 238 470 97 655 240 800 160V360H0Z" fill="#8faf8a"/><path d="M0 283L220 175 420 300 650 178 800 245V360H0Z" fill="#4d8268"/><path d="M0 310Q200 256 390 315T800 292V360H0Z" fill="#244b3a"/><g fill="#183c2b"><path d="M108 310h18v50h-18zm9-205L47 262h140zm0 58L75 298h84z"/><path d="M678 293h15v67h-15zm8-189l-66 152h132zm0 64l-47 136h94z"/></g></svg>
+<div class="body"><h2>Тестовая фотография</h2><p class="notice">Изображение и сайт хранятся на GitHub. База для комментариев подключается отдельно.</p><div id="status" class="status" role="status">Подключение к Neon…</div>
+<section><h3>Вход для записи комментариев</h3><div id="auth"><label for="email">Email</label><input id="email" type="email" autocomplete="email" placeholder="Тестовый email"><label for="password">Пароль</label><input id="password" type="password" autocomplete="current-password" minlength="8" placeholder="Не менее 8 символов"><p><button id="login" type="button">Войти</button> <button id="signup" type="button">Создать тестовый аккаунт</button></p></div><p id="identity" hidden>Вы вошли. <button id="logout" type="button">Выйти</button></p></section><section><h3>Комментарии</h3><ul id="comments"><li>Загрузка комментариев…</li></ul><form id="form"><label for="comment">Новый комментарий</label><textarea id="comment" maxlength="300" placeholder="Напиши тестовый комментарий…" disabled></textarea><p><button disabled id="submit">Отправить</button></p></form><p class="notice">Читать комментарии можно без входа. Для записи требуется авторизация.</p></section></div></article><footer>Только тестовые данные. Не вводите личную информацию.</footer></main>
+<script type="module">
+const $=id=>document.getElementById(id);
+const dbUrl='https://ep-orange-lake-bgtcy90z.c-9.eu-central-1.aws.neon.tech/neondb';
+let client, signedIn=false;
+const status=(message)=>{$('status').textContent=message};
+function enableWrite(on){signedIn=on;$('auth').hidden=on;$('identity').hidden=!on;$('comment').disabled=!on;$('submit').disabled=!on;}
+async function loadComments(){
+ const {data,error}=await client.from('demo_comments').select('id,body,created_at').order('created_at',{ascending:false}).limit(30);
+ if(error)throw new Error(error.message);
+ $('comments').replaceChildren();
+ for(const x of data??[]){const li=document.createElement('li');li.textContent=x.body;$('comments').append(li);}
+ if(!data?.length){const li=document.createElement('li');li.textContent='Комментариев пока нет.';$('comments').append(li);}
+ status('Neon подключён: прочитано записей — '+(data?.length??0));
+}
+async function session(){const result=await client.auth.getSession();enableWrite(Boolean(result?.data?.user));}
+async function auth(signup){
+ try{const email=$('email').value.trim(),password=$('password').value;if(!email||password.length<8){status('Введи email и пароль от 8 символов.');return;}
+ const result=signup?await client.auth.signUp.email({email,password,name:'Тестовый пользователь'}):await client.auth.signIn.email({email,password});
+ if(result?.error)throw new Error(result.error.message);
+ $('password').value='';await session();await loadComments();if(!signedIn)status('Аккаунт создан. Войди, чтобы написать комментарий.');
+ }catch(e){status('Не удалось выполнить вход: '+(e.message||'ошибка'));}
+}
+$('login').addEventListener('click',()=>auth(false));$('signup').addEventListener('click',()=>auth(true));
+$('logout').addEventListener('click',async()=>{try{await client.auth.signOut();enableWrite(false);await loadComments();}catch(e){status('Не удалось выйти.');}});
+$('form').addEventListener('submit',async e=>{e.preventDefault();if(!signedIn)return;const body=$('comment').value.trim();if(!body)return;$('submit').disabled=true;try{const {error}=await client.from('demo_comments').insert({body});if(error)throw new Error(error.message);$('comment').value='';await loadComments();status('Комментарий сохранён в Neon и прочитан обратно.');}catch(e){status('Ошибка записи: '+e.message)}finally{$('submit').disabled=!signedIn;}});
+try{const {createClient}=await import('https://esm.sh/@neon/neon-js@0.10.4?bundle');client=createClient(dbUrl,{auth:{allowAnonymous:true}});await session().catch(()=>enableWrite(false));await loadComments();}catch(e){status('Не удалось подключиться к Neon: '+e.message);$('comments').replaceChildren();}
+</script></body></html>
