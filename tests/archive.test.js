@@ -214,10 +214,23 @@ test("Private archive, migrations, roles and invitations", async (t) => {
     const { email, password } = JSON.parse(options.body);
     if (password.length < 8) return Response.json({}, { status: 400 });
     if (address.endsWith("/sign-up/email")) {
+      if (email === "old@example.test")
+        return Response.json(
+          { code: "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL" },
+          { status: 422 },
+        );
       if (email === "used@example.test")
         return Response.json({ user: { id: "fake", email }, token: null });
       registered = password;
       created++;
+    } else if (
+      email === "old@example.test" &&
+      password !== "existing-test-password"
+    ) {
+      return Response.json(
+        { code: "INVALID_EMAIL_OR_PASSWORD" },
+        { status: 401 },
+      );
     } else if (email === "owner@example.test" && registered !== password) {
       return Response.json({}, { status: 401 });
     }
@@ -255,6 +268,18 @@ test("Private archive, migrations, roles and invitations", async (t) => {
     410,
   );
   await setup("createOwner", { ...input, email: "used@example.test" }, 409);
+  const old = {
+    ...input,
+    email: "old@example.test",
+    password: "existing-test-password",
+  };
+  await setup("createOwner", { ...old, password: "wrong-password" }, 409);
+  await setup(
+    "createOwner",
+    { ...old, existing: true, password: "wrong-password" },
+    401,
+  );
+  await setup("setupStatus", { secret });
   assert.equal(created, 0);
   assert.equal((await setup("createOwner", input)).role, "admin");
   await setup("stats");
@@ -272,4 +297,23 @@ test("Private archive, migrations, roles and invitations", async (t) => {
       .rows[0].setup_digest,
     null,
   );
+  for (const existing of [true, false]) {
+    // Reissue only inside the disposable local cluster to exercise both paths.
+    await app
+      .db()
+      .query(
+        "update drevo.admin_access set neon_id=null,claimed_at=null,setup_digest=$1",
+        [createHash("sha256").update(secret).digest("hex")],
+      );
+    assert.equal(
+      (await setup("createOwner", { ...old, existing })).role,
+      "admin",
+    );
+    await setup("stats");
+    await anon("createOwner", old, 410);
+    await setup("logout");
+    await setup("adminLogin", old);
+    await setup("stats");
+  }
+  assert.equal(created, 1);
 });

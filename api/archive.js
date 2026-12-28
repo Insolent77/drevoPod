@@ -103,39 +103,77 @@ async function authenticateAdmin(b, signup = false) {
       "https://ep-orange-lake-bgtcy90z.neonauth.c-9.eu-central-1.aws.neon.tech/neondb/auth",
   );
   need(url.protocol === "https:" && url.host.endsWith(".neon.tech"));
-  const r = await fetch(
-    url.href.replace(/\/$/, "") +
-      (signup ? "/sign-up/email" : "/sign-in/email"),
-    {
-      method: "POST",
-      redirect: "error",
-      signal: AbortSignal.timeout(11000),
-      headers: {
-        "Content-Type": "application/json",
-        Origin: env.DREVO_ORIGIN || "https://drevopod.vercel.app",
-      },
-      body: JSON.stringify({
-        email,
-        password: adminCredential(email, b.password),
-        rememberMe: false,
-        ...(signup ? { name: "Администратор" } : {}),
-      }),
-    },
-  );
-  const info = r.ok ? await r.json() : {};
 
   if (signup)
     need(
-      info.token && info.user?.id && info.user.email?.toLowerCase() === email,
-      "Не удалось создать аккаунт. Укажите новую почту и пароль от 6 до 128 символов.",
+      !/^drevo-test-\d+@example\.com$/.test(email),
+      "Для рабочего сайта укажите личную почту.",
+      400,
+    );
+  const password = adminCredential(email, b.password);
+  async function request(register) {
+    const r = await fetch(
+      url.href.replace(/\/$/, "") +
+        (register ? "/sign-up/email" : "/sign-in/email"),
+      {
+        method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(11000),
+        headers: {
+          "Content-Type": "application/json",
+          Origin: env.DREVO_ORIGIN || "https://drevopod.vercel.app",
+        },
+        body: JSON.stringify({
+          email,
+          password,
+          rememberMe: false,
+          ...(register ? { name: "Администратор" } : {}),
+        }),
+      },
+    );
+    const info = await r.json().catch(() => ({}));
+    need(r.status !== 429, "Слишком много попыток. Попробуйте позже.", 429);
+    need(
+      r.status < 500,
+      "Сервис входа временно недоступен. Повторите попытку.",
+      503,
+    );
+    return { ok: r.ok, info };
+  }
+  const register = signup && b.existing !== true;
+  let { ok, info } = await request(register);
+  // A prior signup can exist even if the archive transaction never committed.
+  // Never claim an existing ID without a fresh, successful password sign-in.
+  const duplicate =
+    register &&
+    !ok &&
+    ["USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL", "USER_ALREADY_EXISTS"].includes(
+      info.code,
+    );
+  if (duplicate) ({ ok, info } = await request(false));
+  const authenticated =
+    ok &&
+    info.token &&
+    info.user?.id &&
+    info.user.email?.toLowerCase() === email;
+  if (duplicate)
+    need(
+      authenticated,
+      "Такая почта уже зарегистрирована. Введите прежний пароль от drevoPod или выберите другую почту.",
       409,
     );
-  else
+  else if (register) {
     need(
-      info.user?.id && info.token,
-      "Проверьте почту и пароль администратора",
-      401,
+      info.code !== "INVALID_EMAIL",
+      "Проверьте адрес электронной почты.",
+      400,
     );
+    need(
+      authenticated,
+      "Регистрация не завершена. Если аккаунт уже создан, выберите «У меня есть аккаунт» и введите его пароль.",
+      409,
+    );
+  } else need(authenticated, "Проверьте почту и пароль от drevoPod.", 401);
   return info.user.id;
 }
 function setPending(res, s, age) {

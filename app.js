@@ -193,7 +193,7 @@ async function setupOwner() {
   entry(true);
   const f = $("#login");
   f.innerHTML =
-    "<small>ПЕРВЫЙ ВХОД</small><h2>Создайте аккаунт администратора</h2><p>Введите свою почту и придумайте личный пароль. Общий пароль для семьи вы зададите отдельно.</p>" +
+    "<small>ПЕРВЫЙ ВХОД</small><h2>Настройка администратора</h2><p id=ownerHint>Укажите свою почту и придумайте пароль. Для почты, уже зарегистрированной в drevoPod, введите прежний пароль.</p><button id=ownerMode class=link type=button>У меня есть аккаунт</button>" +
     field(
       "Электронная почта",
       "email",
@@ -215,25 +215,49 @@ async function setupOwner() {
       "password",
       'required autocomplete="new-password" minlength="6" maxlength="128"',
     ) +
-    '<p class="error" role="alert"></p><button class="primary">Создать аккаунт и войти →</button><p class="fine">Ссылка сработает один раз. При повторном входе выберите «Вход для администратора».</p>';
+    '<p class="error" role="alert"></p><button class="primary">Настроить и войти →</button><p class="fine">Ссылка сработает один раз. При повторном входе выберите «Вход для администратора».</p>';
+  let existing = false;
+  const mode = f.querySelector("#ownerMode"),
+    submit = f.querySelector(".primary");
+  mode.onclick = () => {
+    existing = !existing;
+    mode.textContent = existing
+      ? "Создать новый аккаунт"
+      : "У меня есть аккаунт";
+    f.querySelector("#ownerHint").textContent = existing
+      ? "Введите почту и пароль, с которыми вы раньше входили в drevoPod. После проверки эта запись станет администратором."
+      : "Укажите свою почту и придумайте пароль. Если почта уже зарегистрирована, понадобится прежний пароль.";
+    const { repeat, password } = f.elements;
+    repeat.disabled = existing;
+    repeat.closest("label").hidden = existing;
+    password.autocomplete = existing ? "current-password" : "new-password";
+    password.value = repeat.value = "";
+    f.querySelector(".error").textContent = "";
+    password.focus();
+  };
   f.onsubmit = async (e) => {
     e.preventDefault();
     const { email, password, repeat } = Object.fromEntries(new FormData(f));
     const error = f.querySelector(".error"),
-      button = f.querySelector("button");
+      button = submit;
     if ([...password.trim()].length < 6) {
       error.textContent =
         "Введите не менее 6 символов без учёта пробелов по краям";
       return;
     }
-    if (password !== repeat) {
+    if (!existing && password !== repeat) {
       error.textContent = "Пароли не совпадают";
       return;
     }
     error.textContent = "";
-    button.disabled = true;
+    mode.disabled = button.disabled = true;
     try {
-      const account = await api("createOwner", { secret, email, password });
+      const account = await api("createOwner", {
+        secret,
+        email,
+        password,
+        existing,
+      });
       if (!f.isConnected) return;
       f.reset();
       me = account;
@@ -243,7 +267,7 @@ async function setupOwner() {
     } catch (err) {
       if (err.status === 410) return entry(true, err.message);
       error.textContent = err.message;
-      button.disabled = false;
+      mode.disabled = button.disabled = false;
     }
   };
 }
