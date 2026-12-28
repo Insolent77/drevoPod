@@ -1,4 +1,10 @@
-import { randomBytes, createHash, timingSafeEqual, scrypt } from "node:crypto";
+import {
+  randomBytes,
+  createHash,
+  createHmac,
+  timingSafeEqual,
+  scrypt,
+} from "node:crypto";
 import { promisify } from "node:util";
 import { transaction, db, connected, local, privateSQL } from "../server/db.js";
 import {
@@ -71,6 +77,15 @@ async function limit(key, max, seconds = 900) {
 }
 const setupError = "Ссылка настройки недействительна или уже использована.";
 const managedOwner = () => env.DREVO_ENV === "production";
+// Managed Auth expects at least eight characters. Keep longer credentials compatible.
+function adminCredential(email, password) {
+  if (!managedOwner() || password.length >= 8) return password;
+  const key = env.DREVO_ADMIN_PEPPER;
+  need(key && key.length >= 43, "Вход временно недоступен", 503);
+  return createHmac("sha256", key)
+    .update(JSON.stringify(["drevo-admin-v1", email, password]))
+    .digest("base64url");
+}
 async function authenticateAdmin(b, signup = false) {
   const email = str(b.email, 254, 3).toLowerCase();
   if (local && !managedOwner()) {
@@ -101,7 +116,7 @@ async function authenticateAdmin(b, signup = false) {
       },
       body: JSON.stringify({
         email,
-        password: b.password,
+        password: adminCredential(email, b.password),
         rememberMe: false,
         ...(signup ? { name: "Администратор" } : {}),
       }),
@@ -112,7 +127,7 @@ async function authenticateAdmin(b, signup = false) {
   if (signup)
     need(
       info.token && info.user?.id && info.user.email?.toLowerCase() === email,
-      "Не удалось создать аккаунт. Укажите новую почту и пароль от 12 до 128 символов.",
+      "Не удалось создать аккаунт. Укажите новую почту и пароль от 6 до 128 символов.",
       409,
     );
   else
@@ -159,7 +174,7 @@ async function login(b, res) {
     admin = signup || b.op === "adminLogin";
   need(
     typeof b.password === "string" &&
-      b.password.length >= 8 &&
+      b.password.length >= 6 &&
       b.password.length <= 200,
     deny,
     401,
@@ -168,8 +183,8 @@ async function login(b, res) {
   if (admin) {
     if (signup) {
       need(
-        b.password.length >= 12 &&
-          b.password.length <= 128 &&
+        b.password.length <= 128 &&
+          [...b.password.trim()].length >= 6 &&
           /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(str(b.email, 254, 3)),
         "Проверьте почту и длину пароля",
       );
@@ -358,10 +373,9 @@ async function manage(q, b) {
     case "familyPassword": {
       need(
         typeof b.password === "string" &&
-          b.password.length >= 12 &&
           b.password.length <= 200 &&
-          b.password.trim().length >= 12,
-        "Пароль от 12 до 200 символов",
+          [...b.password.trim()].length >= 6,
+        "Пароль от 6 до 200 символов",
       );
       await q(
         "insert into family_access(password_hash) values($1) on conflict(singleton) do update set password_hash=excluded.password_hash,changed_at=now()",

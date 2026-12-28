@@ -68,7 +68,8 @@ test("Private archive, migrations, roles and invitations", async (t) => {
     email: "admin@example.test",
   });
   await admin("stats", {}, 403, "https://other.invalid");
-  const password = randomBytes(22).toString("hex");
+  const password = randomBytes(3).toString("hex");
+  await admin("familyPassword", { password: "12345" }, 400);
   await admin("invite", { label: "Test guest" }, 409);
   await admin("familyPassword", { password });
   assert.equal((await admin("familyStatus")).configured, true);
@@ -201,15 +202,24 @@ test("Private archive, migrations, roles and invitations", async (t) => {
     process.env.DREVO_ENV = "local";
   });
   const realFetch = globalThis.fetch;
-  let created = 0;
+  let created = 0,
+    registered;
+  process.env.DREVO_ADMIN_PEPPER = randomBytes(32).toString("base64url");
+  t.after(() => {
+    delete process.env.DREVO_ADMIN_PEPPER;
+  });
   t.mock.method(globalThis, "fetch", async (address, options) => {
     if (!String(address).startsWith("https://"))
       return realFetch(address, options);
-    const { email } = JSON.parse(options.body);
+    const { email, password } = JSON.parse(options.body);
+    if (password.length < 8) return Response.json({}, { status: 400 });
     if (address.endsWith("/sign-up/email")) {
       if (email === "used@example.test")
         return Response.json({ user: { id: "fake", email }, token: null });
+      registered = password;
       created++;
+    } else if (email === "owner@example.test" && registered !== password) {
+      return Response.json({}, { status: 401 });
     }
     return Response.json({
       user: {
@@ -224,7 +234,7 @@ test("Private archive, migrations, roles and invitations", async (t) => {
   const input = {
     secret,
     email: "owner@example.test",
-    password: randomBytes(24).toString("hex"),
+    password: randomBytes(3).toString("hex"),
   };
   await setup("createOwner", input, 410);
   await app
@@ -238,6 +248,7 @@ test("Private archive, migrations, roles and invitations", async (t) => {
     .db()
     .query("update drevo.admin_access set expires=now()+interval '1 hour'");
   await setup("setupStatus", { secret });
+  await setup("createOwner", { ...input, password: "12345" }, 401);
   await setup(
     "createOwner",
     { ...input, secret: randomBytes(32).toString("base64url") },
@@ -250,8 +261,10 @@ test("Private archive, migrations, roles and invitations", async (t) => {
   await anon("createOwner", input, 410);
   await anon("setupStatus", { secret }, 410);
   assert.equal(created, 1);
+  assert.equal(registered.length, 43);
   await setup("logout");
   await setup("adminLogin", { ...input, email: "stranger@example.test" }, 401);
+  await setup("adminLogin", { ...input, password: "wrong!" }, 401);
   await setup("adminLogin", input);
   await setup("stats");
   assert.equal(

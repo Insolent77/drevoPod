@@ -146,7 +146,7 @@ function entry(isAdmin = false, msg = "") {
         "password",
         "",
         "password",
-        'required maxlength="200" autocomplete="current-password"',
+        'required minlength="6" maxlength="200" autocomplete="current-password"',
       )
     : "";
   $("#login").innerHTML =
@@ -202,18 +202,18 @@ async function setupOwner() {
       'required autocomplete="username" maxlength="254"',
     ) +
     field(
-      "Пароль · от 12 символов",
+      "Пароль · от 6 символов",
       "password",
       "",
       "password",
-      'required autocomplete="new-password" minlength="12" maxlength="128"',
+      'required autocomplete="new-password" minlength="6" maxlength="128"',
     ) +
     field(
       "Повторите пароль",
       "repeat",
       "",
       "password",
-      'required autocomplete="new-password" minlength="12" maxlength="128"',
+      'required autocomplete="new-password" minlength="6" maxlength="128"',
     ) +
     '<p class="error" role="alert"></p><button class="primary">Создать аккаунт и войти →</button><p class="fine">Ссылка сработает один раз. При повторном входе выберите «Вход для администратора».</p>';
   f.onsubmit = async (e) => {
@@ -221,6 +221,11 @@ async function setupOwner() {
     const { email, password, repeat } = Object.fromEntries(new FormData(f));
     const error = f.querySelector(".error"),
       button = f.querySelector("button");
+    if ([...password.trim()].length < 6) {
+      error.textContent =
+        "Введите не менее 6 символов без учёта пробелов по краям";
+      return;
+    }
     if (password !== repeat) {
       error.textContent = "Пароли не совпадают";
       return;
@@ -854,18 +859,18 @@ function edit(op, id) {
     body =
       "<p>Общий пароль действует для всех личных ссылок. Смена пароля завершит сеансы гостей. Ваш вход администратора сохранится.</p>" +
       field(
-        "Семейный пароль · от 12 символов",
+        "Семейный пароль · от 6 символов",
         "password",
         "",
         "password",
-        'required minlength="12" maxlength="200" autocomplete="new-password"',
+        'required minlength="6" maxlength="200" autocomplete="new-password"',
       ) +
       field(
         "Повторите пароль",
         "repeat",
         "",
         "password",
-        'required minlength="12" maxlength="200" autocomplete="new-password"',
+        'required minlength="6" maxlength="200" autocomplete="new-password"',
       );
   else if (op === "invite")
     body =
@@ -912,6 +917,10 @@ function edit(op, id) {
       const fd = new FormData(f),
         args = { ...Object.fromEntries(fd), id };
       if (op === "familyPassword") {
+        if ([...args.password.trim()].length < 6)
+          throw Error(
+            "Введите не менее 6 символов без учёта пробелов по краям",
+          );
         if (args.password !== args.repeat) throw Error("Пароли не совпадают");
         delete args.repeat;
       }
