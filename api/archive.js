@@ -69,9 +69,11 @@ async function limit(key, max, seconds = 900) {
   );
   need(r.hits <= max, "Слишком много попыток. Попробуйте позже.", 429);
 }
-async function authenticateAdmin(b) {
+const setupError = "Ссылка настройки недействительна или уже использована.";
+const managedOwner = () => env.DREVO_ENV === "production";
+async function authenticateAdmin(b, signup = false) {
   const email = str(b.email, 254, 3).toLowerCase();
-  if (local) {
+  if (local && !managedOwner()) {
     need(
       email === "admin@example.test" &&
         (await verify(b.password, env.DREVO_LOCAL_HASH)),
@@ -80,24 +82,45 @@ async function authenticateAdmin(b) {
     );
     return "local-demo";
   }
-  need(env.DREVO_ADMIN_ID, "Не задан аккаунт администратора", 503);
+
   const url = new URL(
     env.DREVO_AUTH_URL ||
       "https://ep-orange-lake-bgtcy90z.neonauth.c-9.eu-central-1.aws.neon.tech/neondb/auth",
   );
   need(url.protocol === "https:" && url.host.endsWith(".neon.tech"));
-  const r = await fetch(url.href.replace(/\/$/, "") + "/sign-in/email", {
-    method: "POST",
-    redirect: "error",
-    signal: AbortSignal.timeout(11000),
-    headers: {
-      "Content-Type": "application/json",
-      Origin: env.DREVO_ORIGIN || "https://drevopod.vercel.app",
+  const r = await fetch(
+    url.href.replace(/\/$/, "") +
+      (signup ? "/sign-up/email" : "/sign-in/email"),
+    {
+      method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(11000),
+      headers: {
+        "Content-Type": "application/json",
+        Origin: env.DREVO_ORIGIN || "https://drevopod.vercel.app",
+      },
+      body: JSON.stringify({
+        email,
+        password: b.password,
+        rememberMe: false,
+        ...(signup ? { name: "Администратор" } : {}),
+      }),
     },
-    body: JSON.stringify({ email, password: b.password, rememberMe: false }),
-  });
+  );
   const info = r.ok ? await r.json() : {};
-  need(info.user?.id === env.DREVO_ADMIN_ID && info.token, deny, 401);
+
+  if (signup)
+    need(
+      info.token && info.user?.id && info.user.email?.toLowerCase() === email,
+      "Не удалось создать аккаунт. Укажите новую почту и пароль от 12 до 128 символов.",
+      409,
+    );
+  else
+    need(
+      info.user?.id && info.token,
+      "Проверьте почту и пароль администратора",
+      401,
+    );
   return info.user.id;
 }
 function setPending(res, s, age) {
@@ -113,8 +136,27 @@ function cookie(res, s, age) {
     `${local ? "drevo" : "__Host-drevo"}=${s}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${age}${local ? "" : "; Secure"}`,
   ]);
 }
+async function setup(q, secret, lock = false) {
+  need(
+    managedOwner() && typeof secret === "string" && /^[\w-]{43}$/.test(secret),
+    setupError,
+    410,
+  );
+  const [row] = await q(
+    "select singleton from admin_access where setup_digest=$1 and expires > clock_timestamp() and neon_id is null" +
+      (lock ? " for update" : ""),
+    [digest(secret)],
+  );
+  need(row, setupError, 410);
+}
+async function ownerId(q) {
+  if (local && !managedOwner()) return "local-demo";
+  if (!managedOwner()) return env.DREVO_ADMIN_ID;
+  return (await q("select neon_id from admin_access"))[0]?.neon_id;
+}
 async function login(b, res) {
-  const admin = b.op === "adminLogin";
+  const signup = b.op === "createOwner",
+    admin = signup || b.op === "adminLogin";
   need(
     typeof b.password === "string" &&
       b.password.length >= 8 &&
@@ -124,8 +166,17 @@ async function login(b, res) {
   );
   let authId, invite, verifiedHash;
   if (admin) {
-    await limit("admin:" + str(b.email, 254, 3).toLowerCase(), 10);
-    authId = await authenticateAdmin(b);
+    if (signup) {
+      need(
+        b.password.length >= 12 &&
+          b.password.length <= 128 &&
+          /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(str(b.email, 254, 3)),
+        "Проверьте почту и длину пароля",
+      );
+    } else {
+      await limit("admin:" + str(b.email, 254, 3).toLowerCase(), 10);
+      authId = await authenticateAdmin(b);
+    }
   } else {
     need(typeof b.token === "string" && /^[\w-]{43}$/.test(b.token), deny, 401);
     await limit("invite:" + b.token, 12);
@@ -149,12 +200,28 @@ async function login(b, res) {
     age = admin ? 28800 : 604800;
   const who = await transaction(async (q) => {
     let u;
-    if (admin)
+    if (admin) {
+      if (signup) {
+        await setup(q, b.secret, true);
+        authId = await authenticateAdmin(b, true);
+      } else
+        need(
+          authId && authId === (await ownerId(q)),
+          "Проверьте почту и пароль администратора",
+          401,
+        );
       [u] = await q(
         `insert into members(name,role,neon_id) values('Администратор','admin',$1) on conflict(neon_id) do update set neon_id=excluded.neon_id returning id,role,name`,
         [authId],
       );
-    else {
+      if (signup) {
+        const claimed = await q(
+          "update admin_access set neon_id=$1,setup_digest=null,claimed_at=now() where setup_digest=$2 and neon_id is null returning singleton",
+          [authId, digest(b.secret)],
+        );
+        need(claimed.length, setupError, 410);
+      }
+    } else {
       need(
         (
           await q(
@@ -204,9 +271,7 @@ async function identity(q, key) {
     [key],
   );
   need(
-    u &&
-      (u.role !== "admin" ||
-        u.neon_id === (local ? "local-demo" : env.DREVO_ADMIN_ID)),
+    u && (u.role !== "admin" || u.neon_id === (await ownerId(q))),
     "Требуется вход",
     401,
   );
@@ -528,13 +593,21 @@ async function handler(req, res) {
       await direct("delete from drevo.sessions where digest=$1", [key]);
       return json({});
     }
-    if (["open", "login", "adminLogin"].includes(b.op)) {
+    if (
+      ["open", "login", "adminLogin", "setupStatus", "createOwner"].includes(
+        b.op,
+      )
+    ) {
       const ip = local
         ? "local"
         : req.headers["x-vercel-forwarded-for"] ||
           req.headers["x-forwarded-for"] ||
           "-";
       await limit(b.op + ":" + ip, b.op === "open" ? 60 : 20);
+      if (b.op === "setupStatus") {
+        await transaction((q) => setup(q, b.secret));
+        return json({ ready: true });
+      }
       if (b.op === "open") {
         need(
           typeof b.token === "string" && /^[\w-]{43}$/.test(b.token),

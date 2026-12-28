@@ -17,6 +17,7 @@ export async function boot(test = false) {
     port = test ? 56217 : 56218;
   Object.assign(process.env, {
     DREVO_LOCAL: "1",
+    DREVO_ENV: "local",
     DREVO_DATABASE_URL:
       "postgres://postgres:" + password + "@127.0.0.1:" + port + "/postgres",
     DREVO_BUCKET: "",

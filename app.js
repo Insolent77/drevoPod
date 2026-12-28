@@ -178,7 +178,72 @@ function entry(isAdmin = false, msg = "") {
     }
   };
 }
+async function setupOwner() {
+  const secret = location.hash.slice("#setup=".length),
+    version = epoch;
+  history.replaceState(null, "", location.pathname);
+  main.innerHTML = wait;
+  try {
+    await api("setupStatus", { secret });
+    if (version !== epoch) return;
+  } catch (err) {
+    if (version === epoch) entry(true, err.message);
+    return;
+  }
+  entry(true);
+  const f = $("#login");
+  f.innerHTML =
+    "<small>ПЕРВЫЙ ВХОД</small><h2>Создайте аккаунт администратора</h2><p>Введите свою почту и придумайте личный пароль. Общий пароль для семьи вы зададите отдельно.</p>" +
+    field(
+      "Электронная почта",
+      "email",
+      "",
+      "email",
+      'required autocomplete="username" maxlength="254"',
+    ) +
+    field(
+      "Пароль · от 12 символов",
+      "password",
+      "",
+      "password",
+      'required autocomplete="new-password" minlength="12" maxlength="128"',
+    ) +
+    field(
+      "Повторите пароль",
+      "repeat",
+      "",
+      "password",
+      'required autocomplete="new-password" minlength="12" maxlength="128"',
+    ) +
+    '<p class="error" role="alert"></p><button class="primary">Создать аккаунт и войти →</button><p class="fine">Ссылка сработает один раз. При повторном входе выберите «Вход для администратора».</p>';
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const { email, password, repeat } = Object.fromEntries(new FormData(f));
+    const error = f.querySelector(".error"),
+      button = f.querySelector("button");
+    if (password !== repeat) {
+      error.textContent = "Пароли не совпадают";
+      return;
+    }
+    error.textContent = "";
+    button.disabled = true;
+    try {
+      const account = await api("createOwner", { secret, email, password });
+      if (!f.isConnected) return;
+      f.reset();
+      me = account;
+      tab = "invites";
+      history.replaceState(null, "", "#admin");
+      await mount();
+    } catch (err) {
+      if (err.status === 410) return entry(true, err.message);
+      error.textContent = err.message;
+      button.disabled = false;
+    }
+  };
+}
 async function boot() {
+  if (location.hash.startsWith("#setup=")) return setupOwner();
   if (location.hash.startsWith("#invite=")) {
     const ticket = location.hash.slice(8),
       version = epoch;
@@ -655,7 +720,10 @@ async function poll(v) {
   if (v === epoch) timer = setTimeout(() => poll(v), 60000);
 }
 window.addEventListener("hashchange", () => {
-  if (location.hash.startsWith("#invite=")) {
+  if (
+    location.hash.startsWith("#invite=") ||
+    location.hash.startsWith("#setup=")
+  ) {
     lock();
     boot();
   }

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { randomBytes, createHash } from "node:crypto";
 import sharp from "sharp";
 import { start } from "../scripts/runtime.js";
 test("Private archive, migrations, roles and invitations", async (t) => {
@@ -195,4 +195,68 @@ test("Private archive, migrations, roles and invitations", async (t) => {
   await admin("image", { id }, 404);
   await admin("logout");
   await admin("stats", {}, 401);
+  // Switch only the isolated test DB to the production sign-up path.
+  process.env.DREVO_ENV = "production";
+  t.after(() => {
+    process.env.DREVO_ENV = "local";
+  });
+  const realFetch = globalThis.fetch;
+  let created = 0;
+  t.mock.method(globalThis, "fetch", async (address, options) => {
+    if (!String(address).startsWith("https://"))
+      return realFetch(address, options);
+    const { email } = JSON.parse(options.body);
+    if (address.endsWith("/sign-up/email")) {
+      if (email === "used@example.test")
+        return Response.json({ user: { id: "fake", email }, token: null });
+      created++;
+    }
+    return Response.json({
+      user: {
+        id: email === "owner@example.test" ? "new-owner" : "stranger",
+        email,
+      },
+      token: "mock",
+    });
+  });
+  const setup = browser(),
+    secret = randomBytes(32).toString("base64url");
+  const input = {
+    secret,
+    email: "owner@example.test",
+    password: randomBytes(24).toString("hex"),
+  };
+  await setup("createOwner", input, 410);
+  await app
+    .db()
+    .query(
+      "insert into drevo.admin_access(setup_digest,expires) values ($1,now()-interval '1 minute')",
+      [createHash("sha256").update(secret).digest("hex")],
+    );
+  await setup("setupStatus", { secret }, 410);
+  await app
+    .db()
+    .query("update drevo.admin_access set expires=now()+interval '1 hour'");
+  await setup("setupStatus", { secret });
+  await setup(
+    "createOwner",
+    { ...input, secret: randomBytes(32).toString("base64url") },
+    410,
+  );
+  await setup("createOwner", { ...input, email: "used@example.test" }, 409);
+  assert.equal(created, 0);
+  assert.equal((await setup("createOwner", input)).role, "admin");
+  await setup("stats");
+  await anon("createOwner", input, 410);
+  await anon("setupStatus", { secret }, 410);
+  assert.equal(created, 1);
+  await setup("logout");
+  await setup("adminLogin", { ...input, email: "stranger@example.test" }, 401);
+  await setup("adminLogin", input);
+  await setup("stats");
+  assert.equal(
+    (await app.db().query("select setup_digest from drevo.admin_access"))
+      .rows[0].setup_digest,
+    null,
+  );
 });

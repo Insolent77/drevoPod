@@ -59,7 +59,11 @@ export async function transaction(fn) {
   }
 }
 export async function migrate() {
-  const files = ["001_archive.sql", "002_family_access.sql"];
+  const files = [
+    "001_archive.sql",
+    "002_family_access.sql",
+    "003_admin_access.sql",
+  ];
   const scripts = await Promise.all(
     files.map((f) =>
       readFile(new URL("../migrations/" + f, import.meta.url), "utf8"),
