@@ -59,13 +59,12 @@ export async function transaction(fn) {
   }
 }
 export async function migrate() {
-  const sql = await readFile(
-    new URL("../migrations/001_archive.sql", import.meta.url),
-    "utf8",
+  const files = ["001_archive.sql", "002_family_access.sql"];
+  const scripts = await Promise.all(
+    files.map((f) =>
+      readFile(new URL("../migrations/" + f, import.meta.url), "utf8"),
+    ),
   );
-  const checksum = createHash("sha256")
-    .update(sql.replaceAll("\r", ""))
-    .digest("hex");
   await transaction(async (q) => {
     await q("select pg_advisory_xact_lock(hashtext('drevopod.migrate'))");
     await q("CREATE SCHEMA IF NOT EXISTS drevo");
@@ -74,12 +73,20 @@ export async function migrate() {
     await q(
       "CREATE TABLE IF NOT EXISTS versions(version int primary key,checksum text not null,applied_at timestamptz default now())",
     );
-    const [v] = await q("select checksum from versions where version=1");
-    if (v && v.checksum !== checksum)
-      throw Error("Applied migration was changed");
-    if (!v) {
-      await q(sql);
-      await q("insert into versions values(1,$1)", [checksum]);
+    for (const [index, sql] of scripts.entries()) {
+      const version = index + 1,
+        checksum = createHash("sha256")
+          .update(sql.replaceAll("\r", ""))
+          .digest("hex");
+      const [v] = await q("select checksum from versions where version=$1", [
+        version,
+      ]);
+      if (v && v.checksum !== checksum)
+        throw Error("Applied migration was changed: " + files[index]);
+      if (!v) {
+        await q(sql);
+        await q("insert into versions values($1,$2)", [version, checksum]);
+      }
     }
     for (let r of await q(
       "select rolname from pg_roles where rolname in ('anonymous','authenticated','anon')",

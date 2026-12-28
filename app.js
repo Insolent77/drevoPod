@@ -111,12 +111,49 @@ function lock() {
 }
 function entry(isAdmin = false, msg = "") {
   main.innerHTML = `<div class="entry"><section class="cover">${logo}<div class="land"><svg viewBox="0 0 700 650" preserveAspectRatio="xMidYMax slice"><circle cx="466" cy="210" r="85" fill="#ffeac1"/><path fill="#aca987" d="M0 400L155 266 245 296 300 260 360 278 480 195 570 239 700 190V650H0"/><path fill="#748a73" d="M0 215 Q240 289 365 389L520 310 700 299V650H0"/><path fill="#476956" d="M0 430 Q300 478 520 331T750 255V650H0"/><path fill="#254e41" d="M0 295Q230 421 319 462T700 510V650H0"/><g fill="#173f33">${Array.from({ length: 80 }, (_, i) => `<path transform="translate(${i * 9} ${390 + Math.min(i * 3.6, 187)}) scale(${0.16 + Math.sin(i * 45) ** 2 * 0.67})" d="M0-180L-22-99H-13L-31-59H-17L-38 0H38L17-59H31L13-99H22Z"/>`).join("")}</g><path fill="#173f33" d="M0 380Q300 530 700 485V650H0"/></svg></div><div class="covertext"><span>СЕМЕЙНЫЙ АРХИВ</span><h1>История нашей<br>семьи</h1></div></section>
- <section class="gate"><form id="login"><small>ЗАКРЫТЫЙ АРХИВ</small><h2>${isAdmin ? "Вход для администратора" : "Добро пожаловать"}</h2><p>${isAdmin ? "Используйте личный аккаунт администратора." : invitation ? "Вы открыли персональное приглашение. Введите пароль, полученный отдельно." : "Откройте персональную ссылку от администратора или вставьте её ниже."}</p>
- ${isAdmin ? field("Электронная почта", "email", "", "email", 'required autocomplete="username"') : (invitation ? "" : field("Ссылка-приглашение", "link", "", "password", 'required autocomplete="off"')) + field("Имя и фамилия", "name", "", "text", 'required maxlength="100" autocomplete="name"')}
- ${field("Пароль", "password", "", "password", 'required maxlength="200" autocomplete="current-password"')}
- <p class="error" role="alert">${esc(msg)}</p><button class="primary">Войти в архив →</button>
- <p class="fine">Администратор видит время открытий приглашения, посещений и число комментариев. Переход по ссылке не удостоверяет личность.</p>
- ${btn(isAdmin ? "guest" : "manager", isAdmin ? "Войти по приглашению" : "Вход для администратора", "", "link")}</form></section></div>`;
+ <section class="gate"><form id="login"></form></section></div>`;
+
+  const hasLogin = isAdmin || Boolean(invitation);
+  const label = isAdmin
+    ? "Вход для администратора"
+    : invitation
+      ? "Личное приглашение"
+      : "Семейный архив";
+  const description = isAdmin
+    ? "Используйте личный аккаунт администратора."
+    : invitation
+      ? "Введите имя, фамилию и общий пароль семьи."
+      : "Для входа нажмите на личную ссылку, которую вам прислали. Если у вас ещё нет приглашения, попросите его у администратора.";
+  const inputs = isAdmin
+    ? field(
+        "Электронная почта",
+        "email",
+        "",
+        "email",
+        'required autocomplete="username"',
+      )
+    : field(
+        "Имя и фамилия",
+        "name",
+        "",
+        "text",
+        'required maxlength="100" placeholder="Например, Анна Петрова" autocomplete="name"',
+      );
+  const fields = hasLogin
+    ? inputs +
+      field(
+        isAdmin ? "Пароль" : "Семейный пароль",
+        "password",
+        "",
+        "password",
+        'required maxlength="200" autocomplete="current-password"',
+      )
+    : "";
+  $("#login").innerHTML =
+    `<small>ЗАКРЫТЫЙ АРХИВ</small><h2>${label}</h2><p>${description}</p>${fields}<p class="error" role="alert">${esc(msg)}</p>${hasLogin ? '<button class="primary">Войти в архив →</button>' : ""}
+ <p class="fine">Администратор видит время открытий приглашения и посещений, а также число комментариев.</p>
+ ${invitation ? "" : btn(isAdmin ? "guest" : "manager", isAdmin ? "Назад" : "Вход для администратора", "", isAdmin ? "link" : "primary")}`;
+  if (!hasLogin) return;
   $("#login").onsubmit = async (e) => {
     e.preventDefault();
     const f = e.target,
@@ -125,18 +162,14 @@ function entry(isAdmin = false, msg = "") {
     submit.disabled = true;
     f.querySelector(".error").textContent = "";
     try {
-      if (!isAdmin && b.link) {
-        const t = b.link.split("#invite=")[1];
-        if (!t) throw Error("Проверьте ссылку");
-        if (invitation !== t) await api("open", { token: t });
-        invitation = t;
-      }
-      me = await api(isAdmin ? "adminLogin" : "login", {
+      const response = await api(isAdmin ? "adminLogin" : "login", {
         email: b.email,
-        token: invitation,
+        invite: invitation,
         name: b.name,
         password: b.password,
       });
+      if (!f.isConnected) return;
+      me = response;
       invitation = "";
       await mount();
     } catch (err) {
@@ -147,14 +180,25 @@ function entry(isAdmin = false, msg = "") {
 }
 async function boot() {
   if (location.hash.startsWith("#invite=")) {
-    invitation = location.hash.slice(8);
-    history.replaceState(null, "", location.pathname);
-    entry();
+    const ticket = location.hash.slice(8),
+      version = epoch;
+    main.innerHTML = wait;
     try {
-      await api("open", { token: invitation });
+      const result = await api("open", { token: ticket });
+      if (version !== epoch) return;
+      invitation = result.invite;
+      history.replaceState({ pending: invitation }, "", location.pathname);
+      entry();
     } catch (e) {
-      if ($("#login .error")) $("#login .error").textContent = e.message;
+      if (version !== epoch) return;
+      if (e.status === 410) history.replaceState(null, "", location.pathname);
+      entry(false, e.message);
     }
+    return;
+  }
+  if (history.state?.pending && !location.hash) {
+    invitation = history.state.pending;
+    entry();
     return;
   }
   try {
@@ -673,9 +717,20 @@ async function management(v) {
     h = `<div id="stream"></div><div id="moreFeed">${btn("more", "Показать ещё")}</div>`;
   }
   if (tab === "invites") {
-    const stats = await api("stats");
+    const [stats, access] = await Promise.all([
+      api("stats"),
+      api("familyStatus"),
+    ]);
     h =
-      btn("newInvite", "＋ Пригласить", "", "primary") +
+      '<div class="wrap">' +
+      (access.configured
+        ? btn("newInvite", "＋ Пригласить", "", "primary") +
+          btn("familyPassword", "Изменить семейный пароль")
+        : btn("familyPassword", "Задать семейный пароль", "", "primary")) +
+      "</div>" +
+      (access.configured
+        ? "<p>У всех приглашённых один семейный пароль. Каждая ссылка персональная.</p>"
+        : "<p>Задайте пароль один раз, затем создавайте ссылки для каждого гостя. Сообщите пароль отдельно.</p>") +
       `<p>Открытие ссылки и вход учитываются отдельно. Повторный визит считается после 30 минут без проверки сессии. Имя записывается при первом входе со слов гостя.</p>` +
       stats
         .map(
@@ -720,14 +775,31 @@ function showLink(s) {
   adminLink = location.origin + location.pathname + "#invite=" + s;
   dialog(
     "Приглашение готово",
-    `<p>Скопируйте ссылку сейчас. Передайте пароль отдельно. После закрытия окна можно будет перевыпустить ссылку.</p><input readonly id="newLink" value="${esc(adminLink)}">${btn("copy", "Скопировать ссылку", "", "primary")}`,
+    `<p>Отправьте личную ссылку получателю. По ней сразу откроется форма входа. Семейный пароль сообщите отдельно.</p><input readonly id="newLink" aria-label="Ссылка на приглашение" value="${esc(adminLink)}"><div class="wrap">${navigator.share ? btn("sendInvite", "Поделиться", "", "primary") : ""}${btn("copy", "Скопировать ссылку", "", navigator.share ? "soft" : "primary")}</div><small id="linkInfo">После закрытия этого окна ссылку можно перевыпустить.</small>`,
   );
 }
 function edit(op, id) {
   const isPhoto = op === "photo",
     p = (isPhoto ? photo(id) : person(id)) || {};
   let body;
-  if (op === "invite")
+  if (op === "familyPassword")
+    body =
+      "<p>Общий пароль действует для всех личных ссылок. Смена пароля завершит сеансы гостей. Ваш вход администратора сохранится.</p>" +
+      field(
+        "Семейный пароль · от 12 символов",
+        "password",
+        "",
+        "password",
+        'required minlength="12" maxlength="200" autocomplete="new-password"',
+      ) +
+      field(
+        "Повторите пароль",
+        "repeat",
+        "",
+        "password",
+        'required minlength="12" maxlength="200" autocomplete="new-password"',
+      );
+  else if (op === "invite")
     body =
       field(
         "Кому предназначено",
@@ -735,13 +807,6 @@ function edit(op, id) {
         "",
         "text",
         'required minlength="2" maxlength="120"',
-      ) +
-      field(
-        "Персональный пароль",
-        "password",
-        "",
-        "password",
-        'required minlength="12" maxlength="200" autocomplete="new-password"',
       ) +
       field("Действует до · необязательно", "expires", "", "datetime-local");
   else if (!isPhoto)
@@ -761,11 +826,13 @@ function edit(op, id) {
       field("Теги через запятую", "tags", p.tags?.join(", ")) +
       `<fieldset><legend>Люди</legend>${data.people.map((x) => `<label><input type="checkbox" name="people" value="${x.id}" ${p.people?.includes(x.id) ? "checked" : ""}> ${esc(x.name)}</label>`).join("")}</fieldset>`;
   dialog(
-    op === "invite"
-      ? "Новое приглашение"
-      : isPhoto
-        ? "Фотография"
-        : "Карточка человека",
+    op === "familyPassword"
+      ? "Семейный пароль"
+      : op === "invite"
+        ? "Новое приглашение"
+        : isPhoto
+          ? "Фотография"
+          : "Карточка человека",
     `<form id="editor">${body}<p class="error"></p><div class="row"><button class="primary">${op === "invite" ? "Создать ссылку" : "Сохранить"}</button>${id ? btn(isPhoto ? "dropPhoto" : "dropPerson", "Удалить", id, "link red") : ""}</div></form>`,
   );
   $("#editor").onsubmit = async (e) => {
@@ -776,6 +843,10 @@ function edit(op, id) {
     try {
       const fd = new FormData(f),
         args = { ...Object.fromEntries(fd), id };
+      if (op === "familyPassword") {
+        if (args.password !== args.repeat) throw Error("Пароли не совпадают");
+        delete args.repeat;
+      }
       if (args.expires) args.expires = new Date(args.expires).toISOString();
       if (isPhoto) args.people = fd.getAll("people");
       if (args.file) {
@@ -791,6 +862,7 @@ function edit(op, id) {
       }
       const result = await change(op, args);
       if (op === "invite") showLink(result.token);
+      if (op === "familyPassword") toast("Семейный пароль сохранён");
     } catch (err) {
       f.querySelector(".error").textContent = err.message;
     } finally {
@@ -844,11 +916,26 @@ document.addEventListener("click", async (e) => {
       modal.querySelector("img").onclick = (e) =>
         e.target.classList.toggle("actual");
     }
+    if (a === "familyPassword") edit("familyPassword");
+    if (a === "sendInvite") {
+      try {
+        await navigator.share({
+          title: "Семейный архив",
+          text: "Приглашаю в наш семейный архив",
+          url: adminLink,
+        });
+      } catch (err) {
+        if (err.name !== "AbortError")
+          $("#linkInfo").textContent =
+            "Не удалось поделиться. Скопируйте ссылку.";
+      }
+    }
     if (a === "share" || a === "copy") {
       const value = a === "copy" ? adminLink : location.href;
       try {
         await navigator.clipboard.writeText(value);
-        toast("Ссылка скопирована");
+        if (a === "copy") $("#linkInfo").textContent = "Ссылка скопирована";
+        else toast("Ссылка скопирована");
       } catch {
         if (a === "copy") $("#newLink").select();
         else prompt("Скопируйте ссылку", value);

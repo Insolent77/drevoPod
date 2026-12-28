@@ -100,11 +100,18 @@ async function authenticateAdmin(b) {
   need(info.user?.id === env.DREVO_ADMIN_ID && info.token, deny, 401);
   return info.user.id;
 }
-function cookie(res, s, age) {
+function setPending(res, s, age) {
   res.setHeader(
     "Set-Cookie",
-    `${local ? "drevo" : "__Host-drevo"}=${s}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${age}${local ? "" : "; Secure"}`,
+    `${local ? "drevo-link" : "__Host-drevo-link"}=${s}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${age}${local ? "" : "; Secure"}`,
   );
+}
+function cookie(res, s, age) {
+  setPending(res, "", 0);
+  res.setHeader("Set-Cookie", [
+    res.getHeader("Set-Cookie"),
+    `${local ? "drevo" : "__Host-drevo"}=${s}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${age}${local ? "" : "; Secure"}`,
+  ]);
 }
 async function login(b, res) {
   const admin = b.op === "adminLogin";
@@ -115,7 +122,7 @@ async function login(b, res) {
     deny,
     401,
   );
-  let authId, invite;
+  let authId, invite, verifiedHash;
   if (admin) {
     await limit("admin:" + str(b.email, 254, 3).toLowerCase(), 10);
     authId = await authenticateAdmin(b);
@@ -125,10 +132,17 @@ async function login(b, res) {
     const {
       rows: [row],
     } = await direct(
-      "select id,password_hash from drevo.invitations where token_hash=$1 and revoked is null and (expires is null or expires>now())",
+      "select i.id,f.password_hash from drevo.invitations i cross join drevo.family_access f where i.token_hash=$1 and i.revoked is null and (i.expires is null or i.expires>now())",
       [digest(b.token)],
     );
-    need(row && (await verify(b.password, row.password_hash)), deny, 401);
+    need(
+      row &&
+        row.id === b.invite &&
+        (await verify(b.password, row.password_hash)),
+      deny,
+      401,
+    );
+    verifiedHash = row.password_hash;
     invite = row.id;
   }
   const secret = token(),
@@ -141,6 +155,16 @@ async function login(b, res) {
         [authId],
       );
     else {
+      need(
+        (
+          await q(
+            "select 1 from family_access where password_hash=$1 for share",
+            [verifiedHash],
+          )
+        ).length,
+        deny,
+        401,
+      );
       const name = str(b.name, 100, 3);
       need(/\S\s+\S/.test(name), "Укажите имя и фамилию");
       need(
@@ -264,6 +288,25 @@ async function serve(q, u, b, key) {
 }
 async function manage(q, b) {
   switch (b.op) {
+    case "familyStatus":
+      return { configured: !!(await q("select 1 from family_access")).length };
+    case "familyPassword": {
+      need(
+        typeof b.password === "string" &&
+          b.password.length >= 12 &&
+          b.password.length <= 200 &&
+          b.password.trim().length >= 12,
+        "Пароль от 12 до 200 символов",
+      );
+      await q(
+        "insert into family_access(password_hash) values($1) on conflict(singleton) do update set password_hash=excluded.password_hash,changed_at=now()",
+        [await makeHash(b.password)],
+      );
+      await q(
+        "delete from sessions using members where sessions.member=members.id and members.role='guest'",
+      );
+      break;
+    }
     case "stats":
       return q(`select i.id,i.label,i.expires,i.revoked,i.issued,m.name,
  min(moment) filter(where action='open') as first_open,max(moment) filter(where action='open') as last_open,
@@ -274,16 +317,15 @@ async function manage(q, b) {
       const secret = token(),
         label = str(b.label, 120, 2);
       need(
-        typeof b.password === "string" &&
-          b.password.length >= 12 &&
-          b.password.length <= 200,
-        "Пароль от 12 до 200 символов",
+        (await q("select 1 from family_access")).length,
+        "Сначала задайте семейный пароль",
+        409,
       );
       const expires = b.expires ? new Date(b.expires) : null;
       need(!expires || expires.getTime() > Date.now(), "Укажите будущую дату");
       const [r] = await q(
-        "insert into invitations(label,expires,token_hash,password_hash) values($1,$2,$3,$4) returning id",
-        [label, expires, digest(secret), await makeHash(b.password)],
+        "insert into invitations(label,expires,token_hash) values($1,$2,$3) returning id",
+        [label, expires, digest(secret)],
       );
       return { id: r.id, token: secret };
     }
@@ -476,6 +518,11 @@ async function handler(req, res) {
         : /(?:^|; *)__Host-drevo=([\w-]{43})(?:;|$)/,
     )?.[1];
     const key = digest(s || "");
+    const pending = (req.headers.cookie || "").match(
+      local
+        ? /(?:^|; *)drevo-link=([\w-]{43})(?:;|$)/
+        : /(?:^|; *)__Host-drevo-link=([\w-]{43})(?:;|$)/,
+    )?.[1];
     if (b.op === "logout") {
       cookie(res, "", 0);
       await direct("delete from drevo.sessions where digest=$1", [key]);
@@ -489,14 +536,22 @@ async function handler(req, res) {
           "-";
       await limit(b.op + ":" + ip, b.op === "open" ? 60 : 20);
       if (b.op === "open") {
+        need(
+          typeof b.token === "string" && /^[\w-]{43}$/.test(b.token),
+          "Некорректное приглашение",
+          410,
+        );
         const r = await direct(
-          `insert into drevo.visits(invite,action) select id,'open' from drevo.invitations where token_hash=$1 and revoked is null and (expires is null or expires>now())`,
-          [digest(str(b.token, 43, 43))],
+          `insert into drevo.visits(invite,action) select id,'open' from drevo.invitations where token_hash=$1 and revoked is null and (expires is null or expires>now()) returning invite`,
+          [digest(b.token)],
         );
         need(r.rowCount, "Приглашение недействительно или истекло", 410);
-        return json({ ok: true });
+        setPending(res, b.token, 1800);
+        return json({ invite: r.rows[0].invite });
       }
-      return json(await login(b, res));
+      if (b.op === "login")
+        need(pending, "Откройте ссылку из приглашения ещё раз.", 401);
+      return json(await login({ ...b, token: pending }, res));
     }
     need(s, "Требуется вход", 401);
     if (b.op === "post") await limit("comment:" + s, 12, 60);

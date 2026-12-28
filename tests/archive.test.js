@@ -47,7 +47,7 @@ test("Private archive, migrations, roles and invitations", async (t) => {
       assert.equal(res.status, code, op);
       assert.match(res.headers.get("cache-control"), /no-store/);
       if (res.headers.has("set-cookie")) {
-        const c = res.headers.get("set-cookie");
+        const c = res.headers.getSetCookie().at(-1);
         assert.match(c, /HttpOnly/);
         cookie = c.split(";")[0];
       }
@@ -69,22 +69,34 @@ test("Private archive, migrations, roles and invitations", async (t) => {
   });
   await admin("stats", {}, 403, "https://other.invalid");
   const password = randomBytes(22).toString("hex");
-  const invite = await admin("invite", { label: "Test guest", password });
+  await admin("invite", { label: "Test guest" }, 409);
+  await admin("familyPassword", { password });
+  assert.equal((await admin("familyStatus")).configured, true);
+  const invite = await admin("invite", { label: "Test guest" });
   const { token } = invite;
-  await anon("open", { token });
   await guest(
     "login",
-    { name: "Guest Demo", password: "incorrect", token },
+    { invite: invite.id, password, name: "Guest Demo" },
+    401,
+  );
+  const pending = await guest("open", { token });
+  assert.equal(pending.invite, invite.id);
+  await guest("catalog", {}, 401);
+  await guest(
+    "login",
+    { name: "Guest Demo", password: "incorrect", ...pending },
     401,
   );
   const who = await guest("login", {
     name: "Guest Demo",
     password,
-    token,
+    ...pending,
     role: "admin",
   });
   assert.equal(who.role, "guest");
   for (let action of [
+    "familyPassword",
+    "familyStatus",
     "stats",
     "invite",
     "rotate",
@@ -157,15 +169,28 @@ test("Private archive, migrations, roles and invitations", async (t) => {
   const rotated = await admin("rotate", { id: invite.id });
   await guest("catalog", {}, 401);
   await anon("open", { token }, 410);
-  await guest("login", { token: rotated.token, password, name: "Guest Demo" });
+  const again = await guest("open", { token: rotated.token });
+  await guest("login", { ...again, password, name: "Guest Demo" });
+  const second = await admin("invite", { label: "Second guest" });
+  const secondPending = await anon("open", { token: second.token });
+  await anon("login", { ...again, password, name: "Another Guest" }, 401);
+  await anon("login", { ...secondPending, password, name: "Another Guest" });
   await admin("revoke", { id: invite.id });
   await guest("image", { id }, 401);
   await guest("catalog", {}, 401);
-  await guest(
-    "login",
-    { token: rotated.token, name: "Guest Demo", password },
-    401,
-  );
+  await guest("open", { token: rotated.token }, 410);
+  await anon("catalog");
+  const updated = randomBytes(18).toString("hex");
+  await admin("familyPassword", { password: updated });
+  await anon("catalog", {}, 401);
+  const next = await anon("open", { token: second.token });
+  await anon("login", { ...next, password, name: "Another Guest" }, 401);
+  const same = await anon("login", {
+    ...next,
+    password: updated,
+    name: "Different Name",
+  });
+  assert.equal(same.name, "Another Guest");
   await admin("dropPhoto", { id });
   await admin("image", { id }, 404);
   await admin("logout");
