@@ -35,6 +35,8 @@ export async function start(test = false) {
         "/app.js": "text/javascript",
         "/style.css": "text/css",
         "/mark.svg": "image/svg+xml",
+        "/oak.webp": "image/webp",
+        "/riverside.webp": "image/webp",
       }[path];
       if (!type) {
         res.writeHead(404);

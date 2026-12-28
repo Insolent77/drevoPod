@@ -34,8 +34,15 @@ const initial = (s) =>
 const badge = (s) => `<span class="avatar">${initial(s)}</span>`;
 const wait = '<p class="empty" role="status">Загружаем…</p>';
 const empty = (msg) => `<p class="empty">${esc(msg)}</p>`;
+const actionIcons = {
+  familyPassword: document.querySelector(".manager svg").innerHTML,
+  rotate:
+    '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7L12 5M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7L12 19"/>',
+  refresh:
+    '<path d="M21 5v6h-6M3 19v-6h6M4 9a8 8 0 0 1 14-3l3 5M3 13l3 5a8 8 0 0 0 14-3"/>',
+};
 const btn = (a, t, id = "", cls = "soft") =>
-  `<button type="button" class="${cls}" data-act="${a}" data-id="${esc(id)}">${t}</button>`;
+  `<button type="button" class="${cls}" data-act="${a}" data-id="${esc(id)}">${actionIcons[a] ? `<svg class="act-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${actionIcons[a]}</svg>` : ""}${t}</button>`;
 const field = (label, k, v = "", type = "text", opts = "") =>
   `<label>${label}<input type="${type}" name="${k}" value="${esc(v)}" ${opts}></label>`;
 const area = (label, k, v = "") =>
@@ -54,7 +61,7 @@ let me,
   notice,
   timer,
   epoch = 0,
-  gridWatch,
+  layoutWatch,
   tab = "people",
   gallery = { q: "", person: "", from: "", to: "", sort: "new" },
   feed = [],
@@ -97,10 +104,11 @@ async function api(op, args = {}) {
 function lock() {
   epoch++;
   clearTimeout(timer);
-  gridWatch?.disconnect();
+  layoutWatch?.disconnect();
   modal.close();
   modal.innerHTML = head.innerHTML = main.innerHTML = "";
   head.hidden = true;
+  delete main.dataset.view;
   me = data = treeView = null;
   feed = [];
   thread = [];
@@ -109,21 +117,22 @@ function lock() {
   adminLink = invitation = "";
   tab = "people";
 }
+const welcome = main.querySelector(".welcome");
+const bookplate = `<div class="bookplate"><span>Семейный архив</span> · ${esc(welcome.querySelector("h1").textContent)}</div>`;
 function entry(isAdmin = false, msg = "") {
-  main.innerHTML = `<div class="entry"><section class="cover">${logo}<div class="land"><svg viewBox="0 0 700 650" preserveAspectRatio="xMidYMax slice"><circle cx="466" cy="210" r="85" fill="#ffeac1"/><path fill="#aca987" d="M0 400L155 266 245 296 300 260 360 278 480 195 570 239 700 190V650H0"/><path fill="#748a73" d="M0 215 Q240 289 365 389L520 310 700 299V650H0"/><path fill="#476956" d="M0 430 Q300 478 520 331T750 255V650H0"/><path fill="#254e41" d="M0 295Q230 421 319 462T700 510V650H0"/><g fill="#173f33">${Array.from({ length: 80 }, (_, i) => `<path transform="translate(${i * 9} ${390 + Math.min(i * 3.6, 187)}) scale(${0.16 + Math.sin(i * 45) ** 2 * 0.67})" d="M0-180L-22-99H-13L-31-59H-17L-38 0H38L17-59H31L13-99H22Z"/>`).join("")}</g><path fill="#173f33" d="M0 380Q300 530 700 485V650H0"/></svg></div><div class="covertext"><span>СЕМЕЙНЫЙ АРХИВ</span><h1>История нашей<br>семьи</h1></div></section>
- <section class="gate"><form id="login"></form></section></div>`;
-
-  const hasLogin = isAdmin || Boolean(invitation);
-  const label = isAdmin
-    ? "Вход для администратора"
-    : invitation
-      ? "Личное приглашение"
-      : "Семейный архив";
+  document.title = "drevoPod · Семейный архив";
+  if (!isAdmin && !invitation) {
+    const landing = welcome.cloneNode(true);
+    landing.querySelector(".error").textContent = msg;
+    main.replaceChildren(landing);
+    return;
+  }
+  main.innerHTML = `<div class="entry gateway"><div class="entry-top">${logo}</div>
+    <section class="gate"><form id="login"></form></section></div>`;
+  const label = isAdmin ? "Вход для администратора" : "Личное приглашение";
   const description = isAdmin
     ? "Используйте личный аккаунт администратора."
-    : invitation
-      ? "Введите имя, фамилию и общий пароль семьи."
-      : "Для входа нажмите на личную ссылку, которую вам прислали. Если у вас ещё нет приглашения, попросите его у администратора.";
+    : "Введите имя, фамилию и общий пароль семьи.";
   const inputs = isAdmin
     ? field(
         "Электронная почта",
@@ -139,21 +148,20 @@ function entry(isAdmin = false, msg = "") {
         "text",
         'required maxlength="100" placeholder="Например, Анна Петрова" autocomplete="name"',
       );
-  const fields = hasLogin
-    ? inputs +
-      field(
-        isAdmin ? "Пароль" : "Семейный пароль",
-        "password",
-        "",
-        "password",
-        'required minlength="6" maxlength="200" autocomplete="current-password"',
-      )
-    : "";
+  const fields =
+    inputs +
+    field(
+      isAdmin ? "Пароль" : "Семейный пароль",
+      "password",
+      "",
+      "password",
+      'required minlength="6" maxlength="200" autocomplete="current-password"',
+    );
   $("#login").innerHTML =
-    `<small>ЗАКРЫТЫЙ АРХИВ</small><h2>${label}</h2><p>${description}</p>${fields}<p class="error" role="alert">${esc(msg)}</p>${hasLogin ? '<button class="primary">Войти в архив →</button>' : ""}
+    `<small>ЗАКРЫТЫЙ АРХИВ</small><h2>${label}</h2><p>${description}</p>${fields}<p class="error" role="alert">${esc(msg)}</p><button class="primary">Войти в архив →</button>
  <p class="fine">Администратор видит время открытий приглашения и посещений, а также число комментариев.</p>
- ${invitation ? "" : btn(isAdmin ? "guest" : "manager", isAdmin ? "Назад" : "Вход для администратора", "", isAdmin ? "link" : "primary")}`;
-  if (!hasLogin) return;
+ ${invitation ? "" : btn("guest", "Назад", "", "link")}`;
+
   $("#login").onsubmit = async (e) => {
     e.preventDefault();
     const f = e.target,
@@ -299,6 +307,11 @@ async function boot() {
     me = await api("session");
     await mount();
   } catch (e) {
+    if (
+      main.querySelector(".gateway") ||
+      (e.status === 401 && welcome.isConnected)
+    )
+      return;
     entry(false, e.status === 401 ? "" : e.message);
     if (e.preview)
       $("#login").innerHTML =
@@ -346,17 +359,19 @@ async function render(refresh = false, back = false) {
   const v = ++epoch;
   modal.close();
   modal.innerHTML = "";
-  gridWatch?.disconnect();
+  layoutWatch?.disconnect();
   clearTimeout(timer);
   let [page, id] = location.hash.slice(1).split("/");
   if ((!pages[page] && page !== "photo") || (page === "admin" && !admin()))
     page = "tree";
   route = page;
-  for (const a of head.querySelectorAll("nav a"))
-    a.classList.toggle(
-      "on",
-      a.dataset.nav === (page === "photo" ? "archive" : page),
-    );
+  main.dataset.view = page;
+  for (const a of head.querySelectorAll("nav a")) {
+    const active = a.dataset.nav === (page === "photo" ? "archive" : page);
+    a.classList.toggle("on", active);
+    if (active) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  }
   document.title = (pages[page] || "Фотоархив") + " · drevoPod";
   main.innerHTML = wait;
   window.scrollTo(0, 0);
@@ -406,7 +421,7 @@ function profile(id) {
   );
 }
 function tree() {
-  main.innerHTML = `<div class="treepage"><div class="row caption"><div><h1>Семейное древо</h1><p>${data.people.length} чел. · ${data.ties.length} связей</p></div><select id="findPerson" aria-label="Найти человека"><option value="">Найти человека</option>${options(data.people)}</select></div><div id="canvas"><div id="world"></div></div><div class="treebar">${btn("minus", "−")}${btn("fit", "100%")}${btn("plus", "+")}</div><span class="hint">Перемещайте древо и нажимайте на имена</span></div>`;
+  main.innerHTML = `<div class="treepage"><div class="row caption"><div>${bookplate}<h1>Семейное древо</h1><p>${data.people.length} чел. · ${data.ties.length} связей</p></div><select id="findPerson" aria-label="Найти человека"><option value="">Найти человека</option>${options(data.people)}</select></div><div id="canvas"><div id="world"></div></div><div class="treebar">${btn("minus", "−")}${btn("fit", "100%")}${btn("plus", "+")}</div><span class="hint">Перемещайте древо и нажимайте на имена</span></div>`;
   const c = $("#canvas"),
     w = $("#world");
   if (!data.people.length) {
@@ -477,7 +492,7 @@ function tree() {
       paths += `<path d="M${a.x} ${a.y + 47}V${mid}H${b.x}V${b.y - 47}"/><circle cx="${b.x}" cy="${mid}" r="3" fill="#557463"/>`;
   }
   w.innerHTML =
-    `<svg width="${W}" height="${H}" fill="none" stroke="#90a498" stroke-width="1.7">${paths}</svg>` +
+    `<svg width="${W}" height="${H}" fill="none" stroke="#6e8672" stroke-width="1.9">${paths}</svg>` +
     cards;
   let z = 1,
     x,
@@ -503,6 +518,13 @@ function tree() {
   };
   treeView = { fit, scale };
   fit();
+  let width = c.clientWidth;
+  layoutWatch = new ResizeObserver(() => {
+    if (width === c.clientWidth) return;
+    width = c.clientWidth;
+    fit();
+  });
+  layoutWatch.observe(c);
   $("#findPerson").onchange = (e) => {
     let p = pos[e.target.value];
     if (!p) return fit();
@@ -563,7 +585,7 @@ const photoDate = (p) =>
     : p.year || "Без даты";
 function grid(items) {
   const box = $("#grid");
-  gridWatch?.disconnect();
+  layoutWatch?.disconnect();
   if (!box) return;
   if (!items.length) {
     box.innerHTML = empty(
@@ -589,11 +611,11 @@ function grid(items) {
     box.innerHTML = cols.map((h) => `<div>${h}</div>`).join("");
   };
   layout();
-  gridWatch = new ResizeObserver(layout);
-  gridWatch.observe(box);
+  layoutWatch = new ResizeObserver(layout);
+  layoutWatch.observe(box);
 }
 function archive() {
-  main.innerHTML = `<section class="page"><div class="row"><h1>Фотоархив</h1>${admin() ? btn("editPhoto", "＋ Добавить", "", "primary") : ""}</div>
+  main.innerHTML = `<section class="page album">${bookplate}<div class="row"><h1>Фотоархив</h1>${admin() ? btn("editPhoto", "＋ Добавить", "", "primary") : ""}</div>
  <div class="filters"><input type="search" id="q" placeholder="Поиск по людям, местам и тегам" aria-label="Поиск" value="${esc(gallery.q)}">
  <select aria-label="Человек" id="person"><option value="">Все люди</option>${options(data.people, gallery.person)}</select>
  <span><input id="from" type="number" placeholder="Год от" aria-label="Год от" value="${esc(gallery.from)}"> — <input id="to" type="number" placeholder="До" aria-label="Год до" value="${esc(gallery.to)}"></span>
@@ -716,7 +738,7 @@ function drawFeed() {
   $("#moreFeed").hidden = !moreFeed;
 }
 async function timeline(v) {
-  main.innerHTML = `<section class="page narrow"><div class="row"><h1>Живая лента</h1>${btn("refresh", "Обновить")}</div><p class="live" id="live">Новые комментарии появляются автоматически</p><div id="stream">${wait}</div><div id="moreFeed" hidden>${btn("more", "Показать ещё", "", "center soft")}</div></section>`;
+  main.innerHTML = `<section class="page narrow">${bookplate}<div class="row"><h1>Живая лента</h1>${btn("refresh", "Обновить")}</div><p class="live" id="live">Новые комментарии появляются автоматически</p><div id="stream">${wait}</div><div id="moreFeed" hidden>${btn("more", "Показать ещё", "", "center soft")}</div></section>`;
   const all = await api("feed");
   if (v !== epoch) return;
   feed = all;
@@ -773,7 +795,7 @@ const tabs = {
   invites: "Приглашения",
 };
 async function management(v) {
-  main.innerHTML = `<section class="page manage"><h1>Управление</h1><div class="wrap tabs">${Object.entries(
+  main.innerHTML = `<section class="page manage">${bookplate}<h1>Управление</h1><div class="wrap tabs">${Object.entries(
     tabs,
   )
     .map(([k, t]) => btn("tab", t, k, k === tab ? "primary" : "soft"))
@@ -819,20 +841,20 @@ async function management(v) {
       api("familyStatus"),
     ]);
     h =
-      '<div class="wrap">' +
+      '<div class="wrap invite-tools">' +
       (access.configured
         ? btn("newInvite", "＋ Пригласить", "", "primary") +
-          btn("familyPassword", "Изменить семейный пароль")
+          btn("familyPassword", "Изменить семейный пароль", "", "outline")
         : btn("familyPassword", "Задать семейный пароль", "", "primary")) +
       "</div>" +
       (access.configured
-        ? "<p>У всех приглашённых один семейный пароль. Каждая ссылка персональная.</p>"
+        ? "<p>У всех гостей один семейный пароль. У каждого своя ссылка.</p>"
         : "<p>Задайте пароль один раз, затем создавайте ссылки для каждого гостя. Сообщите пароль отдельно.</p>") +
-      `<p>Открытие ссылки и вход учитываются отдельно. Повторный визит считается после 30 минут без проверки сессии. Имя записывается при первом входе со слов гостя.</p>` +
+      `<div class="visits-info">Открытия ссылки и входы учитываются отдельно. <details><summary>Как считаются посещения</summary><p>Каждый вход считается посещением. Если гость вернётся спустя 30 минут без проверки сессии, мы учтём новый визит. Имя гость указывает при первом входе.</p></details></div>` +
       stats
         .map(
           (i) =>
-            `<article class="invite"><div class="row"><h3>${esc(i.label)}</h3><small>${i.revoked ? "Отозвана" : i.expires ? "До " + date(i.expires) : "Без срока"}</small></div><p>Имя при входе · ${esc(i.name || "Входов нет")}</p><dl>${Object.entries(
+            `<article class="invite"><div class="row"><h3>${esc(i.label)}</h3><small class="status${i.revoked || (i.expires && new Date(i.expires) < new Date()) ? " expired" : ""}">${i.revoked ? "Отозвана" : i.expires ? "До " + date(i.expires) : "Без срока"}</small></div><p>Имя при входе · ${esc(i.name || "Входов нет")}</p><dl>${Object.entries(
               {
                 "Первое открытие": date(i.first_open),
                 "Последнее открытие": date(i.last_open),
@@ -845,11 +867,19 @@ async function management(v) {
               .map(([k, t]) => `<div><dt>${k}</dt><dd>${t}</dd></div>`)
               .join(
                 "",
-              )}</dl>${i.revoked || (i.expires && new Date(i.expires) < new Date()) ? "" : `<div class="wrap">${btn("rotate", "Перевыпустить ссылку", i.id)}${btn("revoke", "Отозвать", i.id, "soft red")}</div>`}</article>`,
+              )}</dl>${i.revoked || (i.expires && new Date(i.expires) < new Date()) ? "" : `<div class="wrap invite-actions">${btn("rotate", "Перевыпустить ссылку", i.id)}${btn("revoke", "Отозвать", i.id, "soft red")}</div>`}</article>`,
         )
         .join("");
   }
   if (v !== epoch) return;
+  if (tab === "people" && !data.people.length)
+    h += empty("Добавьте первого человека, чтобы начать семейное древо.");
+  if (tab === "photos" && !data.photos.length)
+    h += empty("Здесь появятся снимки, которые вы добавите в фотоархив.");
+  if (tab === "ties" && data.people.length < 2)
+    h = empty(
+      "Чтобы указать родство, добавьте двух человек на вкладке «Люди».",
+    );
   $("#desk").innerHTML = h;
   if (tab === "comments") drawFeed();
   if ($("#tie"))
@@ -985,7 +1015,12 @@ document.addEventListener("click", async (e) => {
   if (!el) return;
   const { act: a, id } = el.dataset;
   try {
-    if (a === "guest" || a === "manager") entry(a === "manager");
+    if (a === "guest" || a === "manager") {
+      entry(a === "manager");
+      main
+        .querySelector(a === "manager" ? "input" : ".manager")
+        ?.focus({ preventScroll: true });
+    }
     if (a === "exit") {
       await api("logout");
       lock();
