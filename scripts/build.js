@@ -15,7 +15,7 @@ if (title && !/^[\p{L} -]{1,32}$/u.test(title))
   throw Error("Invalid DREVO_PUBLIC_TITLE");
 await writeFile(
   "dist/index.html",
-  title ? home.replace("<h1>Наша семья</h1>", "<h1>" + title + "</h1>") : home,
+  title ? home.replaceAll("Наша семья", title) : home,
 );
 
 if (process.env.VERCEL_ENV === "preview") {

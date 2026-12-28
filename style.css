@@ -188,6 +188,7 @@ header {
 }
 .brand {
   font: bold 26px/1 var(--serif);
+  white-space: nowrap;
   letter-spacing: -0.055em;
   gap: 10px;
 }
@@ -282,7 +283,7 @@ header {
   background: #b58131;
 }
 .introduction h1 {
-  font: normal 6.99vw/1.11 var(--serif);
+  font: normal 6.36vw/1.11 var(--serif);
   letter-spacing: -0.044em;
   margin: 0.09em 0 0 -0.012em;
   width: max-content;
@@ -1280,7 +1281,7 @@ fieldset label {
     width: 13vw;
   }
   .introduction h1 {
-    font-size: min(17vw, 12svh);
+    font-size: min(15.6vw, 12svh);
     max-width: 100%;
     margin-top: 0.12em;
   }
@@ -1310,7 +1311,7 @@ fieldset label {
     font-size: 16px;
   }
 }
-@media (max-width: 380px) {
+@media (max-width: 430px) {
   .entry-top {
     gap: 12px;
   }

@@ -159,7 +159,7 @@ async function authenticateAdmin(b, signup = false) {
   if (duplicate)
     need(
       authenticated,
-      "Такая почта уже зарегистрирована. Введите прежний пароль от drevoPod или выберите другую почту.",
+      "Такая почта уже зарегистрирована. Введите прежний пароль от архива или выберите другую почту.",
       409,
     );
   else if (register) {
@@ -173,7 +173,7 @@ async function authenticateAdmin(b, signup = false) {
       "Регистрация не завершена. Если аккаунт уже создан, выберите «У меня есть аккаунт» и введите его пароль.",
       409,
     );
-  } else need(authenticated, "Проверьте почту и пароль от drevoPod.", 401);
+  } else need(authenticated, "Проверьте почту и пароль от архива.", 401);
   return info.user.id;
 }
 function setPending(res, s, age) {

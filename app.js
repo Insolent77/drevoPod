@@ -12,8 +12,9 @@ const esc = (v) =>
         k
       ],
   );
-const logo =
-  '<span class="brand"><img src="mark.svg" width="40" height="40" alt="">drevoPod</span>';
+const brand = $(".welcome .brand");
+const logo = brand.outerHTML;
+const archiveName = brand.textContent.trim();
 const date = (x) =>
   x
     ? new Date(x).toLocaleString("ru-RU", {
@@ -120,9 +121,9 @@ function lock() {
   tab = "people";
 }
 const welcome = main.querySelector(".welcome");
-const bookplate = `<div class="bookplate"><span>Семейный архив</span> · ${esc(welcome.querySelector("h1").textContent)}</div>`;
+const bookplate = `<div class="bookplate"><span>Семейный архив</span> · ${esc(archiveName)}</div>`;
 function entry(isAdmin = false, msg = "") {
-  document.title = "drevoPod · Семейный архив";
+  document.title = archiveName + " · Семейный архив";
   if (!isAdmin && !invitation) {
     const landing = welcome.cloneNode(true);
     landing.querySelector(".error").textContent = msg;
@@ -203,7 +204,7 @@ async function setupOwner() {
   entry(true);
   const f = $("#login");
   f.innerHTML =
-    "<small>ПЕРВЫЙ ВХОД</small><h2>Настройка администратора</h2><p id=ownerHint>Укажите свою почту и придумайте пароль. Для почты, уже зарегистрированной в drevoPod, введите прежний пароль.</p><button id=ownerMode class=link type=button>У меня есть аккаунт</button>" +
+    "<small>ПЕРВЫЙ ВХОД</small><h2>Настройка администратора</h2><p id=ownerHint>Укажите свою почту и придумайте пароль. Для почты, уже зарегистрированной в архиве, введите прежний пароль.</p><button id=ownerMode class=link type=button>У меня есть аккаунт</button>" +
     field(
       "Электронная почта",
       "email",
@@ -235,7 +236,7 @@ async function setupOwner() {
       ? "Создать новый аккаунт"
       : "У меня есть аккаунт";
     f.querySelector("#ownerHint").textContent = existing
-      ? "Введите почту и пароль, с которыми вы раньше входили в drevoPod. После проверки эта запись станет администратором."
+      ? "Введите почту и пароль, с которыми вы раньше входили в архив. После проверки эта запись станет администратором."
       : "Укажите свою почту и придумайте пароль. Если почта уже зарегистрирована, понадобится прежний пароль.";
     const { repeat, password } = f.elements;
     repeat.disabled = existing;
@@ -374,7 +375,7 @@ async function render(refresh = false, back = false) {
     if (active) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   }
-  document.title = (pages[page] || "Фотоархив") + " · drevoPod";
+  document.title = (pages[page] || "Фотоархив") + " · " + archiveName;
   main.innerHTML = wait;
   window.scrollTo(0, 0);
   try {
