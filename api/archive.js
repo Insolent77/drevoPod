@@ -232,20 +232,16 @@ async function login(b, res) {
     }
   } else {
     need(typeof b.token === "string" && /^[\w-]{43}$/.test(b.token), deny, 401);
-    await limit("invite:" + b.token, 12);
+
     const {
       rows: [row],
     } = await direct(
-      "select i.id,f.password_hash from drevo.invitations i cross join drevo.family_access f where i.token_hash=$1 and i.revoked is null and (i.expires is null or i.expires>now())",
+      "select i.id,f.password_hash from drevo.invitations i cross join drevo.family_access f where (i.token_hash=$1 or i.copy_hash=$1) and i.revoked is null and (i.expires is null or i.expires>now())",
       [digest(b.token)],
     );
-    need(
-      row &&
-        row.id === b.invite &&
-        (await verify(b.password, row.password_hash)),
-      deny,
-      401,
-    );
+    need(row && row.id === b.invite, deny, 401);
+    await limit("invite:" + row.id, 12);
+    need(await verify(b.password, row.password_hash), deny, 401);
     verifiedHash = row.password_hash;
     invite = row.id;
   }
@@ -290,7 +286,7 @@ async function login(b, res) {
       need(
         (
           await q(
-            "select id from invitations where id=$1 and token_hash=$2 and revoked is null and (expires is null or expires>now()) for update",
+            "select id from invitations where id=$1 and (token_hash=$2 or copy_hash=$2) and revoked is null and (expires is null or expires>now()) for update",
             [invite, digest(b.token)],
           )
         ).length,
@@ -404,6 +400,15 @@ async function serve(q, u, b, key) {
   need(u.role === "admin", "Доступ только администратору", 403);
   return manage(q, b);
 }
+// Legacy invitations retain the original token_hash. New ones use a random
+// digest as a seed. Only the server can reproduce the corresponding URL.
+function invitationToken(seed) {
+  const key = env.DREVO_INVITE_KEY;
+  need(key && key.length >= 43, "Ключ приглашений не настроен", 503);
+  return createHmac("sha256", key)
+    .update("drevo-invite-v1:" + seed)
+    .digest("base64url");
+}
 async function manage(q, b) {
   switch (b.op) {
     case "familyStatus":
@@ -430,8 +435,30 @@ async function manage(q, b) {
  count(*) filter(where action='open') as opens,count(*) filter(where action in ('login','visit')) as visits,
  count(*) filter(where action='comment') as comments,max(moment) filter(where action<>'open') as active
  from invitations i left join members m on m.invite=i.id left join visits v on v.invite=i.id group by i.id,m.id order by i.issued desc`);
+    case "copyInvite": {
+      const [row] = await q(
+        "select token_hash,copy_hash from invitations where id=$1 and revoked is null and (expires is null or expires>clock_timestamp()) for update",
+        [uuid(b.id)],
+      );
+      need(row, "Приглашение недействительно или истекло", 410);
+      const secret = invitationToken(row.token_hash);
+      const hash = digest(secret);
+      if (!row.copy_hash)
+        await q("update invitations set copy_hash=$2 where id=$1", [
+          b.id,
+          hash,
+        ]);
+      else
+        need(
+          hash === row.copy_hash,
+          "Не удалось восстановить ссылку. Проверьте ключ приглашений.",
+          503,
+        );
+      return { token: secret };
+    }
     case "invite": {
-      const secret = token(),
+      const seed = digest(token()),
+        secret = invitationToken(seed),
         label = str(b.label, 120, 2);
       need(
         (await q("select 1 from family_access")).length,
@@ -441,8 +468,8 @@ async function manage(q, b) {
       const expires = b.expires ? new Date(b.expires) : null;
       need(!expires || expires.getTime() > Date.now(), "Укажите будущую дату");
       const [r] = await q(
-        "insert into invitations(label,expires,token_hash) values($1,$2,$3) returning id",
-        [label, expires, digest(secret)],
+        "insert into invitations(label,expires,token_hash,copy_hash) values($1,$2,$3,$4) returning id",
+        [label, expires, seed, digest(secret)],
       );
       return { id: r.id, token: secret };
     }
@@ -457,12 +484,13 @@ async function manage(q, b) {
       );
       break;
     case "rotate": {
-      const s = token();
+      const seed = digest(token()),
+        s = invitationToken(seed);
       need(
         (
           await q(
-            "update invitations set token_hash=$2 where id=$1 and revoked is null and (expires is null or expires>now()) returning id",
-            [uuid(b.id), digest(s)],
+            "update invitations set token_hash=$2,copy_hash=$3 where id=$1 and revoked is null and (expires is null or expires>now()) returning id",
+            [uuid(b.id), seed, digest(s)],
           )
         ).length,
         "Ссылка недействительна",
@@ -667,7 +695,7 @@ async function handler(req, res) {
           410,
         );
         const r = await direct(
-          `insert into drevo.visits(invite,action) select id,'open' from drevo.invitations where token_hash=$1 and revoked is null and (expires is null or expires>now()) returning invite`,
+          `insert into drevo.visits(invite,action) select id,'open' from drevo.invitations where (token_hash=$1 or copy_hash=$1) and revoked is null and (expires is null or expires>now()) returning invite`,
           [digest(b.token)],
         );
         need(r.rowCount, "Приглашение недействительно или истекло", 410);

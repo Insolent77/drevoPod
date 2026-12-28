@@ -35,6 +35,8 @@ const badge = (s) => `<span class="avatar">${initial(s)}</span>`;
 const wait = '<p class="empty" role="status">Загружаем…</p>';
 const empty = (msg) => `<p class="empty">${esc(msg)}</p>`;
 const actionIcons = {
+  copyInvite:
+    '<rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 5V4.5A1.5 1.5 0 0 0 13.5 3h-9A1.5 1.5 0 0 0 3 4.5v9A1.5 1.5 0 0 0 4.5 15H5"/>',
   familyPassword: document.querySelector(".manager svg").innerHTML,
   rotate:
     '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7L12 5M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7L12 19"/>',
@@ -867,7 +869,7 @@ async function management(v) {
               .map(([k, t]) => `<div><dt>${k}</dt><dd>${t}</dd></div>`)
               .join(
                 "",
-              )}</dl>${i.revoked || (i.expires && new Date(i.expires) < new Date()) ? "" : `<div class="wrap invite-actions">${btn("rotate", "Перевыпустить ссылку", i.id)}${btn("revoke", "Отозвать", i.id, "soft red")}</div>`}</article>`,
+              )}</dl>${i.revoked || (i.expires && new Date(i.expires) < new Date()) ? "" : `<div class="wrap invite-actions">${btn("copyInvite", "Скопировать ссылку", i.id, "soft copy-invite")}${btn("rotate", "Перевыпустить ссылку", i.id)}${btn("revoke", "Отозвать", i.id, "soft red")}</div>`}</article>`,
         )
         .join("");
   }
@@ -898,11 +900,45 @@ async function change(op, args) {
   await render(true, true);
   return r;
 }
-function showLink(s) {
-  adminLink = location.origin + location.pathname + "#invite=" + s;
+const invitationUrl = (token) =>
+  location.origin + location.pathname + "#invite=" + token;
+async function copyInvite(id, button) {
+  button.disabled = true;
+  const link = api("copyInvite", { id }).then(({ token }) => {
+    if (!button.isConnected || !admin())
+      throw Error("Откройте приглашение снова");
+    return invitationUrl(token);
+  });
+  // Some mobile browsers require clipboard.write during the original tap.
+  try {
+    if (navigator.clipboard?.write && window.ClipboardItem) {
+      const content = link.then(
+        (url) => new Blob([url], { type: "text/plain" }),
+      );
+      content.catch(() => {}); // The browser may reject access before reading the blob.
+      await navigator.clipboard.write([
+        new ClipboardItem({ "text/plain": content }),
+      ]);
+    } else {
+      const url = await link;
+      await navigator.clipboard.writeText(url);
+    }
+    toast("Ссылка скопирована");
+  } catch {
+    const url = await link;
+    if (button.isConnected && admin()) {
+      showLink(url);
+      $("#newLink").select();
+      $("#linkInfo").textContent =
+        "Браузер не разрешил автоматическое копирование. Нажмите «Скопировать ссылку» или скопируйте выделенный адрес вручную.";
+    }
+  }
+}
+function showLink(url) {
+  adminLink = url;
   dialog(
     "Приглашение готово",
-    `<p>Отправьте личную ссылку получателю. По ней сразу откроется форма входа. Семейный пароль сообщите отдельно.</p><input readonly id="newLink" aria-label="Ссылка на приглашение" value="${esc(adminLink)}"><div class="wrap">${navigator.share ? btn("sendInvite", "Поделиться", "", "primary") : ""}${btn("copy", "Скопировать ссылку", "", navigator.share ? "soft" : "primary")}</div><small id="linkInfo">После закрытия этого окна ссылку можно перевыпустить.</small>`,
+    `<p>Отправьте личную ссылку получателю. По ней сразу откроется форма входа. Семейный пароль сообщите отдельно.</p><input readonly id="newLink" aria-label="Ссылка на приглашение" value="${esc(adminLink)}"><div class="wrap">${navigator.share ? btn("sendInvite", "Поделиться", "", "primary") : ""}${btn("copy", "Скопировать ссылку", "", navigator.share ? "soft" : "primary")}</div><small id="linkInfo">Ссылку можно снова скопировать в разделе «Приглашения».</small>`,
   );
 }
 function edit(op, id) {
@@ -992,7 +1028,7 @@ function edit(op, id) {
         delete args.file;
       }
       const result = await change(op, args);
-      if (op === "invite") showLink(result.token);
+      if (op === "invite") showLink(invitationUrl(result.token));
       if (op === "familyPassword") toast("Семейный пароль сохранён");
     } catch (err) {
       f.querySelector(".error").textContent = err.message;
@@ -1099,6 +1135,7 @@ document.addEventListener("click", async (e) => {
     if (a === "editPerson") edit("person", id);
     if (a === "editPhoto") edit("photo", id);
     if (a === "newInvite") edit("invite");
+    if (a === "copyInvite") await copyInvite(id, el);
     const warning = {
       moderate: "Удалить комментарий?",
       revoke: "Отозвать приглашение и закрыть все его сеансы?",
@@ -1109,7 +1146,7 @@ document.addEventListener("click", async (e) => {
     };
     if (Object.hasOwn(warning, a) && confirm(warning[a])) {
       const result = await change(a, a === "untie" ? data.ties[+id] : { id });
-      if (a === "rotate") showLink(result.token);
+      if (a === "rotate") showLink(invitationUrl(result.token));
       if (a === "dropPhoto" && route === "photo") jump("archive", true);
     }
   } catch (err) {

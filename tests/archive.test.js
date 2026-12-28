@@ -75,6 +75,10 @@ test("Private archive, migrations, roles and invitations", async (t) => {
   assert.equal((await admin("familyStatus")).configured, true);
   const invite = await admin("invite", { label: "Test guest" });
   const { token } = invite;
+  const copy = async (id) => (await admin("copyInvite", { id })).token;
+  await anon("copyInvite", { id: invite.id }, 401);
+  assert.equal(await copy(invite.id), token);
+  assert.equal(JSON.stringify(await admin("stats")).includes(token), false);
   await guest(
     "login",
     { invite: invite.id, password, name: "Guest Demo" },
@@ -99,6 +103,7 @@ test("Private archive, migrations, roles and invitations", async (t) => {
     "familyPassword",
     "familyStatus",
     "stats",
+    "copyInvite",
     "invite",
     "rotate",
     "revoke",
@@ -165,11 +170,16 @@ test("Private archive, migrations, roles and invitations", async (t) => {
   assert.equal(stat.opens, "1");
   assert.equal(stat.comments, "1");
   assert.equal(stat.visits, "1");
+  assert.equal(await copy(invite.id), token);
+  assert.deepEqual((await admin("stats"))[0], stat);
+  await guest("catalog");
   await admin("moderate", { id: entry.id });
   assert.deepEqual(await guest("feed"), []);
   const rotated = await admin("rotate", { id: invite.id });
   await guest("catalog", {}, 401);
   await anon("open", { token }, 410);
+  assert.notEqual(rotated.token, token);
+  assert.equal(await copy(invite.id), rotated.token);
   const again = await guest("open", { token: rotated.token });
   await guest("login", { ...again, password, name: "Guest Demo" });
   const second = await admin("invite", { label: "Second guest" });
@@ -177,6 +187,7 @@ test("Private archive, migrations, roles and invitations", async (t) => {
   await anon("login", { ...again, password, name: "Another Guest" }, 401);
   await anon("login", { ...secondPending, password, name: "Another Guest" });
   await admin("revoke", { id: invite.id });
+  await admin("copyInvite", { id: invite.id }, 410);
   await guest("image", { id }, 401);
   await guest("catalog", {}, 401);
   await guest("open", { token: rotated.token }, 410);
@@ -192,6 +203,45 @@ test("Private archive, migrations, roles and invitations", async (t) => {
     name: "Different Name",
   });
   assert.equal(same.name, "Another Guest");
+  // A legacy invitation has only the hash of its original random token.
+  const legacy = randomBytes(32).toString("base64url");
+  const [oldLink] = (
+    await app
+      .db()
+      .query(
+        "insert into drevo.invitations(label,token_hash) values ('Legacy', $1) returning id",
+        [createHash("sha256").update(legacy).digest("hex")],
+      )
+  ).rows;
+  const visit = async (token) => {
+    const client = browser();
+    const { invite } = await client("open", { token });
+    assert.equal(invite, oldLink.id);
+    const account = await client("login", {
+      invite,
+      password: updated,
+      name: "Old Guest",
+    });
+    return { client, account };
+  };
+  const first = await visit(legacy);
+  const alias = await copy(oldLink.id);
+  assert.equal(alias, await copy(oldLink.id));
+  assert.equal((await visit(alias)).account.id, first.account.id);
+  assert.equal((await visit(legacy)).account.id, first.account.id);
+  await first.client("catalog");
+  const replacement = await admin("rotate", { id: oldLink.id });
+  assert.equal(await copy(oldLink.id), replacement.token);
+  await first.client("catalog", {}, 401);
+  await guest("open", { token: legacy }, 410);
+  await guest("open", { token: alias }, 410);
+  await app
+    .db()
+    .query(
+      "update drevo.invitations set issued=now()-interval '2 hours',expires=now()-interval '1 hour' where id=$1",
+      [oldLink.id],
+    );
+  await admin("copyInvite", { id: oldLink.id }, 410);
   await admin("dropPhoto", { id });
   await admin("image", { id }, 404);
   await admin("logout");

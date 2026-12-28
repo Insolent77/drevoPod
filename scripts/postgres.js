@@ -13,6 +13,12 @@ export async function boot(test = false) {
   const key = path.join(dir, "dbkey");
   if (!fs.existsSync(key))
     fs.writeFileSync(key, randomBytes(32).toString("hex"), { mode: 0o600 });
+  const inviteKey = path.join(dir, "invitekey");
+  if (!fs.existsSync(inviteKey))
+    fs.writeFileSync(inviteKey, randomBytes(32).toString("base64url"), {
+      mode: 0o600,
+    });
+  process.env.DREVO_INVITE_KEY = fs.readFileSync(inviteKey, "utf8");
   const password = fs.readFileSync(key, "utf8"),
     port = test ? 56217 : 56218;
   Object.assign(process.env, {

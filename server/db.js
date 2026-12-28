@@ -63,6 +63,7 @@ export async function migrate() {
     "001_archive.sql",
     "002_family_access.sql",
     "003_admin_access.sql",
+    "004_invitation_copy.sql",
   ];
   const scripts = await Promise.all(
     files.map((f) =>

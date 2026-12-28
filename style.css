@@ -1048,6 +1048,13 @@ dl {
   letter-spacing: -0.02em;
   overflow-wrap: anywhere;
 }
+.invite-actions .copy-invite {
+  background: var(--green);
+  color: var(--cream);
+}
+.invite-actions .copy-invite:hover {
+  background: #356751;
+}
 .invite-actions {
   margin-top: 1em;
   border-top: 1px solid var(--line);
@@ -1544,6 +1551,12 @@ fieldset label {
     font-size: 13px;
   }
 }
+@media (min-width: 761px) and (max-width: 1200px) {
+  .invite-actions .soft {
+    font-size: 14px;
+    padding-inline: 0.96em;
+  }
+}
 @media (max-width: 1350px) {
   .narrow,
   .manage {
@@ -1816,6 +1829,10 @@ fieldset label {
   .invite dl {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 16px;
+  }
+  .invite-actions .copy-invite {
+    width: 100%;
+    min-height: 42px;
   }
   .invite-actions .soft {
     font-size: 13px;
